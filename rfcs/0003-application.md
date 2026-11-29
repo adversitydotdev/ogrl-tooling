@@ -17,6 +17,11 @@
 - Renamed OpenGRC to OGRL and wired heavy parsing to the `ogrl-rs` PyO3 wheel.
 - Initial public draft of self-hosted application architecture: kernel, agents, ports, persistence, web frontend, observability, and AWS production topology.
 
+### Unreleased
+
+- [Section 12.1](#121-authentication-and-authorization): authentication is implemented; the normative auth specification moves to [adversitydotdev/ogrl-tooling#5](https://github.com/adversitydotdev/ogrl-tooling/issues/5).
+- [Section 9](#9-production-topology): SES is an optional identity behind `EnableMail`; Fathom does not send mail today.
+
 [RFC 0001](https://ogrl.adversity.dev/rfcs/0001-object-model/) (spec version 0.2.0) defines the OGRL language and [RFC 0002](https://ogrl.adversity.dev/rfcs/0002-tooling/) establishes where each copy of an object is authoritative (both published on the [specification site](https://ogrl.adversity.dev/)). This RFC specifies the runtime architecture of the self-hosted OGRL application: its process boundaries, pure Python kernel, agent guardrails, plugin ports, persistence layer, web frontend, observability, and cost-conscious production AWS deployment. Open questions are collected in [Section 12](#12-open-questions).
 
 ## 1. Summary
@@ -150,7 +155,7 @@ The baseline topology therefore runs one compact task and one single-AZ database
 | Database | RDS PostgreSQL `db.t4g.micro`, single-AZ, `20 GB` gp3 | Organization database; scales vertically via template parameters when needed. |
 | Object storage | Private S3 bucket | Evidence blobs, policy/procedure bodies, and rendered packages. |
 | Secrets | SSM Parameter Store | Database password, TLS material, optional LLM API key, and `harness/` credentials. |
-| Mail | SES | Operational alerts (failed jobs, diverged Git exports) and future auth mail. |
+| Mail | SES (optional, `EnableMail`) | Planned for operational alerts once Fathom has a mail feature; the template can provision an identity, but the application does not send mail today. |
 | Logs | CloudWatch Logs | Structured JSON logs from stdout (traces disabled unless configured; [Section 11](#11-observability)). |
 
 At US East (N. Virginia) on-demand list pricing as of 9 November 2026, this baseline idles at **$26.26/month** (full itemization and exclusions are maintained in the [self-hosting guide](/docs/self-hosting/#estimated-monthly-cost)), which serves as the cost benchmark for future changes.
@@ -171,7 +176,7 @@ By default there is no ALB, NAT gateway, RDS Proxy, Aurora, SQS, or interface VP
 
 Operators should size up `TaskSize` and the RDS instance before splitting out a job service, and enable the load balancer once a stable DNS name across task replacements is required.
 
-**Deployment lifecycle and mail.** Applying `deploy/aws/template.yaml` provisions networking, RDS, S3, ECR repositories, task definitions, IAM roles, and an SES domain identity (when a domain is provided; exiting the SES sandbox remains an account-level operator step). `EnableServices` defaults to `false` so the first deploy provisions ECR before images are pushed. Because CloudFormation cannot synthesize SecureStrings, operators write `database/password` (and `tls/certificate` / `tls/private-key` when terminating TLS on the task) under the stack's SSM prefix prior to the first apply.
+**Deployment lifecycle.** Applying `deploy/aws/template.yaml` provisions networking, RDS, S3, ECR repositories, task definitions, IAM roles, and an optional SES domain identity when `DomainName` is set and `EnableMail` is true (exiting the SES sandbox remains an account-level operator step; Fathom does not send mail until a feature uses it). `EnableServices` defaults to `false` so the first deploy provisions ECR before images are pushed. Because CloudFormation cannot synthesize SecureStrings, operators write `database/password` (and `tls/certificate` / `tls/private-key` when terminating TLS on the task) under the stack's SSM prefix prior to the first apply.
 
 Local development requires none of AWS: `fathom` runs as a single process against local Postgres, and kernel tests run completely in memory.
 
@@ -214,6 +219,18 @@ Running an extra collector sidecar or paid exporter stays opt-in so it never inf
 
 ## 12. Open questions
 
-1. **Authentication and authorization:** User accounts remain out of scope for `0.1.0` (deferred to a dedicated RFC; SES is already wired into the stack for future auth mail). Because creating and running a `test` executes shell commands on the task, exposing the API publicly without authentication is unsafe—`EnableServices` must remain `false` outside private testing until authentication and `run`-block permissions are in place.
-2. **Model provider selection:** Pydantic AI supports multiple cloud and local model providers; choosing a vendor or self-hosted model remains an operational deployment decision outside the kernel.
-3. **Additional cloud providers:** AWS is the initial deployment target. Because the application binds strictly through portable ports (Postgres, S3-compatible storage, env/secrets, SMTP/SES), templates for GCP or Azure will be authored once real users ask for them.
+### 12.1 Authentication and authorization
+
+Sign-in is implemented in Fathom: OIDC with PKCE (`GET /v1/auth/oidc/{provider}/begin` and `callback`), cookie-backed sessions (`GET /v1/auth/session`, `POST /v1/auth/logout`), API token minting (`POST /v1/auth/tokens`), and bootstrap administrators via `FATHOM_BOOTSTRAP_ADMIN_EMAILS` (or the template's `BootstrapAdminEmails`). The CloudFormation template can wire a Google or other OIDC provider without hand-editing task environment JSON. Operator setup for OIDC on AWS is documented in the [self-hosting guide](/docs/self-hosting/#sign-in-oidc).
+
+The normative specification (provider configuration, token kinds, session semantics, and minting rules such as `FATHOM_DISABLE_API_TOKEN_MINTING`) is tracked in [adversitydotdev/ogrl-tooling#5](https://github.com/adversitydotdev/ogrl-tooling/issues/5), not in this RFC.
+
+Fine-grained authorization (commercial-style scoped tokens, including a dedicated permission for authoring executable `test.run` blocks) remains open in [RFC 0004 section 7](0004-http-api.md#7-open-questions).
+
+### 12.2 Model provider selection
+
+Pydantic AI supports multiple cloud and local model providers; choosing a vendor or self-hosted model remains an operational deployment decision outside the kernel.
+
+### 12.3 Additional cloud providers
+
+AWS is the initial deployment target. Because the application binds strictly through portable ports (Postgres, S3-compatible storage, env/secrets, and optional SMTP/SES), templates for GCP or Azure will be authored once real users ask for them.
