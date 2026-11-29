@@ -110,8 +110,9 @@ The server reads its configuration from the environment. The module docstring of
 | `FATHOM_PROCESS` | `api` (default) or `jobs`. See [Processes](#processes). |
 | `FATHOM_BIND` | `host:port` to bind. Default `0.0.0.0:8080`; falls back to `PORT`. |
 | `FATHOM_API_TOKENS` | JSON map of static tokens: `{"<token>": {"actor_id": "party--...", "roles": ["administrator"], "kind": "person"}}`. Tokens start with `fathom_pat_`. Only their SHA-256 is kept in memory. |
-| `FATHOM_OIDC_PROVIDERS` | JSON map of OIDC providers: `{"okta": {"issuer": "...", "client_id": "...", "client_secret": "...", "redirect_uri": "..."}}`. |
-| `FATHOM_BOOTSTRAP_ADMIN_EMAILS` | Comma-separated emails granted `administrator` on first OIDC login. |
+| `FATHOM_OIDC_PROVIDERS` | JSON map of OIDC providers: `{"okta": {"issuer": "...", "client_id": "...", "client_secret": "...", "redirect_uri": "..."}}`. The template can instead set `client_secret_env` so ECS injects the secret from SSM. |
+| `FATHOM_BOOTSTRAP_ADMIN_EMAILS` | Comma-separated emails granted `administrator` on first OIDC login. Everyone else starts as a viewer. |
+| `FATHOM_DISABLE_API_TOKEN_MINTING` | `true` makes `POST /v1/auth/tokens` refuse people (IdP-only sign-in). Agents and services are unaffected. Default `false`. |
 | `FATHOM_ALLOWED_ORIGINS` | Comma-separated extra origins accepted by the cookie CSRF check. |
 | `FATHOM_LIBRARY_REPO` | Git repository for the OGRL standard library. See [Library source](#library-source). |
 | `FATHOM_DATABASE_URL` | Postgres URL (`postgresql://...`). If unset, assembled from `FATHOM_DATABASE_HOST`, `_PORT` (default `5432`), `_NAME` (default `fathom`), `_USER` (default `fathom`), `_PASSWORD`, `_SSLMODE`, which is how CloudFormation configures it. If neither is set, an ephemeral in-memory store is used. |
@@ -182,7 +183,9 @@ Integrations are specified in [RFC 0005](/rfcs/0005-integrations/); see also [In
 
 ## Production on AWS
 
-[deploy/aws/template.yaml](https://github.com/adversitydotdev/fathom/blob/main/deploy/aws/template.yaml) provisions networking, RDS for PostgreSQL, a private S3 bucket, two ECR repositories (`<prefix>/api`, `<prefix>/web`), task definitions, IAM roles, CloudWatch log groups, and an SES domain identity when a domain is given. Leaving the SES sandbox is an account-level step for the operator. Topology rationale: [RFC 0003 §9](/rfcs/0003-application/#9-production-topology).
+[deploy/aws/template.yaml](https://github.com/adversitydotdev/fathom/blob/main/deploy/aws/template.yaml) provisions networking, RDS for PostgreSQL, a private S3 bucket, two ECR repositories (`<prefix>/api`, `<prefix>/web`), task definitions, IAM roles, CloudWatch log groups, and an optional SES domain identity when `DomainName` is set and `EnableMail` is true. Fathom does not send mail today; leaving the SES sandbox is an account-level step when mail is enabled. Topology rationale: [RFC 0003 §9](/rfcs/0003-application/#9-production-topology).
+
+The template file exceeds CloudFormation's 51,200-byte inline limit, so every `aws cloudformation deploy` in this guide passes `--s3-bucket` with a staging bucket in your account. The CLI uploads the template to that bucket and passes an S3 URL to CloudFormation (templates up to 1 MB are accepted). Any bucket you control works; it only needs to exist before the first deploy.
 
 Default topology: one Linux/ARM Fargate task (0.25 vCPU, 1 GB) running the `fathom` and `web` containers, and one single-AZ `db.t4g.micro` with 20 GB gp3. No load balancer, NAT gateway, RDS Proxy, or SQS. The task sits in a public subnet and reaches git remotes and model APIs directly. The web container owns the public port: `443` with TLS terminated on the task, or `3000` behind the load balancer. It proxies `/v1` and `/health` to the API over loopback. RDS sits in a private subnet reachable only from the task security groups.
 
@@ -191,6 +194,8 @@ Default topology: one Linux/ARM Fargate task (0.25 vCPU, 1 GB) running the `fath
 CloudFormation cannot create SecureStrings, so write the database password before the first apply:
 
 ```bash
+export TEMPLATE_STAGING_BUCKET=your-cfn-staging-bucket
+
 aws ssm put-parameter \
   --name /fathom/fathom/database/password \
   --type SecureString \
@@ -198,6 +203,7 @@ aws ssm put-parameter \
 
 aws cloudformation deploy \
   --template-file deploy/aws/template.yaml \
+  --s3-bucket "$TEMPLATE_STAGING_BUCKET" \
   --stack-name fathom \
   --capabilities CAPABILITY_IAM
 ```
@@ -209,6 +215,7 @@ The first apply leaves `EnableServices` false so the ECR repositories exist befo
 ```bash
 aws cloudformation deploy \
   --template-file deploy/aws/template.yaml \
+  --s3-bucket "$TEMPLATE_STAGING_BUCKET" \
   --stack-name fathom \
   --capabilities CAPABILITY_IAM \
   --parameter-overrides EnableServices=true
@@ -217,6 +224,48 @@ aws cloudformation deploy \
 With TLS on the task, put the PEM certificate at `tls/certificate` and the key at `tls/private-key` under the SSM prefix before the first apply. Harness values go under `harness/`.
 
 The API task runs `FATHOM_PROCESS=api` with `FATHOM_RUN_SCHEDULER=true` unless `EnableJobService` is on; the job task runs `FATHOM_PROCESS=jobs` with the scheduler. Both receive the `FATHOM_DATABASE_*` settings (with `sslmode=require`), `FATHOM_S3_BUCKET`, `FATHOM_SSM_PREFIX`, `FATHOM_PUBLIC_URL`, and `FATHOM_QUEUE_URL`. The password is injected from SSM. Schema migrations (`alembic upgrade head`) are a separate step; the server does not run them.
+
+### Sign-in (OIDC)
+
+Production sign-in uses OpenID Connect. The API handles the browser flow at `/v1/auth/oidc/{provider}/begin` (redirect to the IdP) and `/v1/auth/oidc/{provider}/callback` (verify the ID token, create a session, set the session cookie). With default provider name `google`, the callback path is `/v1/auth/oidc/google/callback` on your deployment origin.
+
+**Bootstrap administrators.** Every OIDC user who is not listed in `BootstrapAdminEmails` (or `FATHOM_BOOTSTRAP_ADMIN_EMAILS`) gets the viewer role on first login. Without at least one bootstrap email, nobody is an administrator and the deployment has no in-app way to promote anyone. Set `BootstrapAdminEmails` to a comma-separated list (no spaces) of addresses that should receive `administrator` on first login.
+
+**Google Workspace OAuth client**
+
+1. In [Google Cloud Console](https://console.cloud.google.com/), create or select a project for Fathom.
+2. Open **APIs & Services** > **OAuth consent screen**. For a Google Workspace-only deployment, choose **Internal** so only users in your organization can sign in.
+3. Open **APIs & Services** > **Credentials** > **Create credentials** > **OAuth client ID**.
+4. Application type: **Web application**.
+5. Under **Authorized redirect URIs**, add the callback URL. If `OidcRedirectUri` is empty, register `${PublicUrl}/v1/auth/oidc/${OidcProviderName}/callback` (for example `https://grc.example.com/v1/auth/oidc/google/callback` when `OidcProviderName` is `google` and `PublicUrl` is `https://grc.example.com`).
+6. Copy the **Client ID** for the stack parameter `OidcClientId`. Put the **Client secret** in SSM; do not pass it through CloudFormation.
+
+Store the client secret before deploying with OIDC:
+
+```bash
+aws ssm put-parameter \
+  --name /fathom/fathom/oidc/client-secret \
+  --type SecureString \
+  --value 'paste-google-client-secret'
+```
+
+Deploy with OIDC (after the database password parameter exists and `PublicUrl` or `OidcRedirectUri` matches what you registered):
+
+```bash
+aws cloudformation deploy \
+  --template-file deploy/aws/template.yaml \
+  --s3-bucket "$TEMPLATE_STAGING_BUCKET" \
+  --stack-name fathom \
+  --capabilities CAPABILITY_IAM \
+  --parameter-overrides \
+    OidcIssuer=https://accounts.google.com \
+    OidcClientId=YOUR_CLIENT_ID.apps.googleusercontent.com \
+    OidcClientSecretParameter=/fathom/fathom/oidc/client-secret \
+    PublicUrl=https://grc.example.com \
+    BootstrapAdminEmails=admin@example.com
+```
+
+Set `DisableApiTokenMinting=true` when operators should sign in only through the IdP and must not mint personal API tokens via `POST /v1/auth/tokens`.
 
 ### Parameters
 
@@ -236,7 +285,14 @@ The API task runs `FATHOM_PROCESS=api` with `FATHOM_RUN_SCHEDULER=true` unless `
 | `DatabaseName` / `DatabaseUsername` | `fathom` / `fathom` | Initial database and master user. |
 | `DatabasePasswordVersion` | `1` | SSM version of `/fathom/STACK/database/password`. Increment after rotating. |
 | `DeletionProtection` | `true` | Set false before deleting the stack. |
-| `DomainName` | empty | SES identity, and the alias record with a hosted zone and load balancer. Empty skips mail. |
+| `DomainName` | empty | DNS name for the load balancer alias when `HostedZoneId` and `EnableLoadBalancer` are set. With `EnableMail=true`, also drives the SES identity and DKIM records. |
+| `EnableMail` | `true` | When `DomainName` is set, create SES identity, DKIM records, and `ses:SendEmail` on the task role. Fathom does not send mail today; set `false` for DNS-only use of `DomainName`. |
+| `OidcIssuer` | empty | OIDC issuer URL (for Google, `https://accounts.google.com`). Empty disables OIDC wiring on the task. |
+| `OidcClientId` | empty | OAuth client ID from the IdP. Required when `OidcIssuer` is set. |
+| `OidcClientSecretParameter` | empty | SSM parameter name (with leading slash) for the client secret SecureString. ECS injects it as `FATHOM_OIDC_CLIENT_SECRET`. Required when `OidcIssuer` is set. |
+| `OidcRedirectUri` | empty | Redirect URI registered at the IdP. Empty derives `${PublicUrl}/v1/auth/oidc/{OidcProviderName}/callback`. |
+| `BootstrapAdminEmails` | empty | Comma-separated emails (no spaces) granted `administrator` on first OIDC login. Without this, every OIDC user is a viewer. |
+| `DisableApiTokenMinting` | `false` | `true` disables `POST /v1/auth/tokens` for people. |
 | `PublicUrl` | empty | Stable `https://` origin; becomes `FATHOM_PUBLIC_URL`. Needed for OAuth connections. |
 | `HostedZoneId` | empty | Route 53 zone for `DomainName`: SES DKIM records and the load balancer alias. Requires `DomainName`. |
 | `EnableLoadBalancer` | `false` | ALB terminating TLS for a stable name. Requires `CertificateArn` once services are on. |
@@ -263,11 +319,11 @@ From the repository README. AWS on-demand list prices for US East (N. Virginia) 
 | RDS gp3, 20 GB | $0.115 per GB-month | $2.30 |
 | S3 Standard, 5 GB of evidence | $0.023 per GB-month | $0.12 |
 | SSM Parameter Store, standard parameters | no charge | $0.00 |
-| SES, no mail sent | $0.10 per 1,000 messages | $0.00 |
+| SES (`EnableMail`), no mail sent | $0.10 per 1,000 messages | $0.00 |
 | CloudWatch Logs, under 5 GB | $0.50 per GB ingested after the included 5 GB | $0.00 |
 | **Total** | | **$26.26** |
 
-That is the idle bill: the task and database run all month, evidence is about 5 GB, and mail, logs, and data transfer stay inside the included amounts. Automated backups up to the 20 GB volume are included. Not included: the model provider's token bill, data transfer out past 100 GB ($0.09 per GB), backup storage past 20 GB, SES once it sends, and ECR storage ($0.10 per GB-month). Before `EnableServices` is true the bill is the database, about $13.98.
+That is the idle bill: the task and database run all month, evidence is about 5 GB, and mail, logs, and data transfer stay inside the included amounts. Automated backups up to the 20 GB volume are included. Not included: the model provider's token bill, data transfer out past 100 GB ($0.09 per GB), backup storage past 20 GB, SES once Fathom sends mail, and ECR storage ($0.10 per GB-month). Before `EnableServices` is true the bill is the database, about $13.98.
 
 | Change | Added per month |
 |---|---|
