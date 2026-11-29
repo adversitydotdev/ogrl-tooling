@@ -10,6 +10,10 @@
 
 ## Changelog
 
+### Unreleased
+
+- Documented SSM SecureString size limits for connection secrets, multi-line and JSON key material, and author guidance for `fields` secret labels.
+
 ### 0.1.0 (2026-11-21)
 
 - Published on tools.adversity.dev (moved from `adversitydotdev/ogrl`).
@@ -168,6 +172,10 @@ Connections are stored in their own table with every change recorded in the revi
 Binding the "Corporate IdP" component to an Okta connection therefore covers every system that includes that component, which matches how implementations inherit in RFC 0001 section 8.
 
 **Secrets.** Secret values are written once through a write-only route and stored as SSM SecureString parameters under `harness/integrations/<connection id>/<NAME>`, extending the `harness/` prefix in [RFC 0003 section 2](0003-application.md#2-processes). The task role needs `ssm:PutParameter` and `ssm:DeleteParameter` on that prefix only; the CloudFormation template adds both. Local development uses the existing file-backed secrets adapter. Secrets never appear in the database, in API responses, or in logs.
+
+Values may span multiple lines. Fathom stores the operator's input verbatim: in production each name becomes one SSM `SecureString` parameter whose value is the full secret; locally the file-backed adapter keeps the same bytes. Operators paste PEM blocks, multiline API tokens, or a whole JSON service-account key file into one `fields` secret. Integration authors should say that in the field's `description` (for example, "paste the full JSON key file") so the connection form is clear before anything is submitted.
+
+AWS caps SSM `SecureString` parameter values at 4096 bytes (4 KB) on the standard tier and 8192 bytes (8 KB) on the advanced parameter tier. Fathom's default topology uses the standard tier. A typical Google service-account key JSON file is about 2.4 KB and fits comfortably. Operators who need larger secrets must use the advanced tier in their account or split material across multiple declared fields. A machine-readable `format: json` hint on a manifest field would be a manifest schema change and is not part of spec version 0.1.0.
 
 **Auth kinds.**
 
