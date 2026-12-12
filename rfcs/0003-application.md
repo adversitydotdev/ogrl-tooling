@@ -19,7 +19,7 @@
 
 ### Unreleased
 
-- [Section 12.1](#121-authentication-and-authorization): authentication is implemented; the normative auth specification moves to [adversitydotdev/ogrl-tooling#5](https://github.com/adversitydotdev/ogrl-tooling/issues/5).
+- [Section 12.1](#121-authentication-and-authorization): the normative auth specification is [RFC 0008](0008-authentication.md).
 - [Section 9](#9-production-topology): SES is an optional identity behind `EnableMail`; Fathom does not send mail today.
 
 [RFC 0001](https://ogrl.adversity.dev/rfcs/0001-object-model/) (spec version 0.2.0) defines the OGRL language and [RFC 0002](https://ogrl.adversity.dev/rfcs/0002-tooling/) establishes where each copy of an object is authoritative (both published on the [specification site](https://ogrl.adversity.dev/)). This RFC specifies the runtime architecture of the self-hosted OGRL application: its process boundaries, pure Python kernel, agent guardrails, plugin ports, persistence layer, web frontend, observability, and cost-conscious production AWS deployment. Open questions are collected in [Section 12](#12-open-questions).
@@ -223,7 +223,7 @@ Running an extra collector sidecar or paid exporter stays opt-in so it never inf
 
 Sign-in is implemented in Fathom: OIDC with PKCE (`GET /v1/auth/oidc/{provider}/begin` and `callback`), cookie-backed sessions (`GET /v1/auth/session`, `POST /v1/auth/logout`), API token minting (`POST /v1/auth/tokens`), and bootstrap administrators via `FATHOM_BOOTSTRAP_ADMIN_EMAILS` (or the template's `BootstrapAdminEmails`). The CloudFormation template can wire a Google or other OIDC provider without hand-editing task environment JSON. Operator setup for OIDC on AWS is documented in the [self-hosting guide](/docs/self-hosting/#sign-in-oidc).
 
-The normative specification (provider configuration, token kinds, session semantics, and minting rules such as `FATHOM_DISABLE_API_TOKEN_MINTING`) is tracked in [adversitydotdev/ogrl-tooling#5](https://github.com/adversitydotdev/ogrl-tooling/issues/5), not in this RFC.
+The normative specification (provider configuration, token kinds, session semantics, and minting rules such as `FATHOM_DISABLE_API_TOKEN_MINTING`) is [RFC 0008](0008-authentication.md).
 
 Fine-grained authorization (commercial-style scoped tokens, including a dedicated permission for authoring executable `test.run` blocks) remains open in [RFC 0004 section 7](0004-http-api.md#7-open-questions).
 

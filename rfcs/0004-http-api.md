@@ -5,7 +5,7 @@
 | Status | Draft |
 | Spec version | 0.1.0 |
 | Date | 2026-11-21 |
-| Depends on | [RFC 0001](https://ogrl.adversity.dev/rfcs/0001-object-model/) 0.2.0, [RFC 0002](https://ogrl.adversity.dev/rfcs/0002-tooling/), [RFC 0003](0003-application.md) |
+| Depends on | [RFC 0001](https://ogrl.adversity.dev/rfcs/0001-object-model/) 0.2.0, [RFC 0002](https://ogrl.adversity.dev/rfcs/0002-tooling/), [RFC 0003](0003-application.md), [RFC 0008](0008-authentication.md) |
 | AI assistance | Drafted and edited with AI tools; human review in progress (see [README](https://github.com/adversitydotdev/ogrl-tooling#ai-assistance)) |
 
 ## Changelog
@@ -121,7 +121,7 @@ All error responses use RFC 9457 Problem Details (`application/problem+json`) wi
 
 ## 7. Open questions
 
-1. **Authentication:** The API requires a bearer token without yet specifying token issuance or multi-tenant organization selection (deferred with user accounts in RFC 0001 and slated for the next API revision).
+1. **Authentication:** Bearer tokens, browser sessions, OIDC sign-in, and `POST /v1/auth/tokens` are specified in [RFC 0008](0008-authentication.md). Multi-tenant organization selection remains open (deferred with user accounts in RFC 0001).
 2. **Authorization:** Commercial APIs scope tokens to fine-grained capabilities (such as read-only control listing). Until Fathom defines formal roles—including the dedicated permission for writing executable `test.run` blocks ([RFC 0003 section 5](0003-application.md#5-ports))—a valid token can invoke any route on a single-organization server.
 3. **Webhooks:** Event notifications (such as alerting Slack or opening a ticket on test failure) are straightforward to model as subscriptions but non-trivial to deliver reliably; they wait until concrete callers need them.
 4. **Partial update semantics:** `PATCH` currently defaults to JSON Merge Patch (RFC 7386), where sent fields merge and arrays replace wholesale (sending `milestones` replaces the entire list). JSON Patch (RFC 6902) offers finer-grained array edits at the cost of a much noisier authoring experience.

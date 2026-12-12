@@ -21,6 +21,7 @@ Tooling RFCs continue the spec's numbering.
 - [RFC 0005: Integrations](rfcs/0005-integrations.md)
 - [RFC 0006: Query Sources](rfcs/0006-query-sources.md)
 - [RFC 0007: Smithy Query Sources](rfcs/0007-smithy-query-sources.md)
+- [RFC 0008: Authentication](rfcs/0008-authentication.md)
 
 ## Local development
 
