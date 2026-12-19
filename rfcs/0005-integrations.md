@@ -13,6 +13,8 @@
 ### Unreleased
 
 - §8: A library pull's impact report lists enabled templates whose refs stop or start resolving, naming renamed refs' successors.
+- §3: Optional manifest `library`, the ogrl-library versions whose IDs a package's templates use.
+- §4: The registry is `adversitydotdev/fathom-integrations`; define its index files and how the application offers installs and updates from it.
 - Documented SSM SecureString size limits for connection secrets, multi-line and JSON key material, and author guidance for `fields` secret labels.
 
 ### 0.1.0 (2026-11-21)
@@ -75,6 +77,7 @@ version: 1.4.0                   # semver
 protocol: 1
 publisher: adversity.dev
 description: Workforce users, groups, and MFA factors from Okta.
+library: ">=0.3.0"               # ogrl-library versions whose ids the templates use
 runtime:
   kind: python
   entrypoint: okta_integration:app.run
@@ -128,6 +131,8 @@ A manifest declares only read access. The protocol has no operation that changes
 
 Resource items should carry `id` and `name`, because the `rule` runner derives a failing item's `subjects` entry from them (RFC 0001 section 7.6).
 
+`library` is an optional semver range (`>=0.3.0`, `>=0.3.0 <0.7.0`; space-separated comparators, all of which must hold) naming the ogrl-library versions whose IDs the package's templates use. A package without templates omits it. The application never refuses an install over it; it uses the range to choose which version to offer ([Section 4](#4-installing-and-trust)) and to explain a template whose refs do not resolve against the pinned library ([Section 8](#8-checks-and-templates)).
+
 An integration may emit more than one major version of a resource during a transition (`users` at `1` and `2`). The harness collects each major that an enabled test reads.
 
 ## 4. Installing and trust
@@ -146,7 +151,24 @@ An integration may emit more than one major version of a resource during a trans
 
 Until Sigstore verification ships with the registry (P2), every archive installs as `local`, so archive installs need `FATHOM_ALLOW_LOCAL_INTEGRATIONS=true`. A `digest` on the install request pins the exact bytes.
 
-**Registry.** `adversitydotdev/ogrl-integrations` is a Git repository of index files, one per integration, listing the publisher's signing identity and each version's archive URL and digest. The application reads a pinned revision of the index the same way it pins the library (RFC 0002 section 5). Operators can also install from an archive URL or upload; the tier rules still apply.
+**Registry.** `adversitydotdev/fathom-integrations` is a Git repository of index files, one per integration at `index/{id}.yaml`, listing the publisher's signing identity and each version's archive URL and digest:
+
+```yaml
+id: dev.adversity.okta
+name: Okta
+publisher: adversity.dev
+description: Workforce users, groups, and MFA factors from Okta.
+repository: https://github.com/adversitydotdev/fathom-okta
+signing_identity: https://github.com/adversitydotdev/fathom-okta/.github/workflows/release.yml
+versions:                        # newest first
+  - version: 0.1.5
+    url: https://github.com/adversitydotdev/fathom-okta/releases/download/v0.1.5/dev.adversity.okta-0.1.5.tar.gz
+    digest: d0b3655827b32718496f69f65a50376f4fc0a4d9da46bd138e00b8d405bf5096
+    library: ">=0.3.0"           # copied from the manifest
+    published: 2026-12-19
+```
+
+The application reads a revision of the index the way it pins the library (RFC 0002 section 5): it records the commit it read and refreshes on demand. For each integration in the index it offers the newest version whose `library` range includes the pinned library version (every version when nothing is pinned or no range is given), marks it as an update when an older version is installed, and installs it with the listed URL and digest, so the digest pins the exact bytes. An update is an install followed by enabling the new version, which brings the usual template updates ([Section 8](#8-checks-and-templates)). Registry listing requires passing the conformance suite ([Section 10](#10-sdk-and-tooling)) and the application's own install check. Operators can also install from an archive URL or upload; the tier rules still apply.
 
 ## 5. Connections
 
