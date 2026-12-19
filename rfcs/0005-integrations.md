@@ -247,6 +247,8 @@ extensions:
     template: mfa-enforcement
 ```
 
+Template refs name library objects, so a library pull can break or repair a template. The pull's impact report and its dry run ([RFC 0002 section 5](https://github.com/adversitydotdev/ogrl-rfcs/blob/main/rfcs/0002-tooling.md#5-library-pull)) list each enabled template whose `control_ref` or `fulfills_ref` resolves differently at the new revision, or not at all, naming the successor when the revision renamed the ID; the fix for a renamed ref is an integration release that uses the successor. Tests already created from a template are organization objects and are re-pointed like any other.
+
 The test is then owned by the organization and can be edited like any other. When an upgrade changes a template, the application compares it against each test created from it and shows the difference; a person accepts or skips each update. Because enabling a template writes a `run` block, agents cannot do it ([RFC 0003 section 4](0003-application.md#4-agents)), and it requires the same permission as authoring a `run` block ([RFC 0004 section 7](0004-http-api.md#7-open-questions)).
 
 ## 9. Isolation and security
