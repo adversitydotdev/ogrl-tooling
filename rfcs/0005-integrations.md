@@ -12,6 +12,7 @@
 
 ### Unreleased
 
+- §8: A library pull's impact report lists enabled templates whose refs stop or start resolving, naming renamed refs' successors.
 - Documented SSM SecureString size limits for connection secrets, multi-line and JSON key material, and author guidance for `fields` secret labels.
 
 ### 0.1.0 (2026-11-21)
